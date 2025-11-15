@@ -14,31 +14,52 @@ func main() {
 	for {
 		fmt.Fprint(os.Stdout, "$ ")
 
-		// read input
 		command, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error reading input:", err)
 			os.Exit(1)
 		}
 
-		// trim newline
 		line := strings.TrimSpace(command)
+		if line == "" {
+			continue
+		}
 
-		// exit
+		parts := strings.Fields(line)
+
+        // builtin exit
 		if line == "exit 0" {
 			os.Exit(0)
 		}
 
-		// split into words
-		parts := strings.Fields(line)
-		if len(parts) == 0 {
-			continue // empty line
+		// builtin echo
+		if parts[0] == "echo" {
+			fmt.Println(strings.Join(parts[1:], " "))
+			continue
 		}
 
-		// echo builtin
-		if parts[0] == "echo" {
-			// print everything after "echo"
-			fmt.Println(strings.Join(parts[1:], " "))
+		// builtin type
+		if parts[0] == "type" {
+			if len(parts) < 2 {
+				// For now, behavior not specified; treat as not found
+				fmt.Println("type: not found")
+				continue
+			}
+
+			arg := parts[1]
+
+			// list of builtins
+			builtins := map[string]bool{
+				"echo": true,
+				"exit": true,
+				"type": true,
+			}
+
+			if builtins[arg] {
+				fmt.Printf("%s is a shell builtin\n", arg)
+			} else {
+				fmt.Printf("%s: not found\n", arg)
+			}
 			continue
 		}
 
