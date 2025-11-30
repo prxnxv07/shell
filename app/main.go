@@ -5,18 +5,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/chzyer/readline"
 )
 
 // ShellCompleter implements the readline.AutoCompleter interface
-type ShellCompleter struct{}
+type ShellCompleter struct {
+	rl       *readline.Instance
+	lastLine string
+}
 
 // Do is called by readline when the user presses Tab
 func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int) {
+	lineStr := string(line)
+
+	// Find the start of the current word
 	var startIdx int
-	// Find the start of the current word by scanning backwards for a space
 	for i := pos - 1; i >= 0; i-- {
 		if line[i] == ' ' {
 			startIdx = i + 1
@@ -24,20 +30,15 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// Extract the prefix the user has typed so far
-	prefix := string(line[startIdx:pos])
-
-	// If empty, standard shells might list all commands, but for this simplified
-	// shell we can return early or treat it as "match everything".
-	// The tests typically provide a prefix.
+	prefix := lineStr[startIdx:pos]
 	if prefix == "" {
 		return nil, 0
 	}
 
+	// Collect candidates
 	candidates := []string{}
 	seen := make(map[string]bool)
 
-	// Helper to add candidates while avoiding duplicates
 	addCandidate := func(name string) {
 		if !seen[name] {
 			candidates = append(candidates, name)
@@ -45,7 +46,7 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// 1. Check Builtins
+	// 1. Builtins
 	builtins := []string{"echo", "exit", "type"}
 	for _, b := range builtins {
 		if strings.HasPrefix(b, prefix) {
@@ -53,39 +54,28 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// 2. Check External Commands in PATH
+	// 2. Executables in PATH
 	pathEnv := os.Getenv("PATH")
 	if pathEnv != "" {
-		// Split PATH based on OS-specific separator
 		dirs := filepath.SplitList(pathEnv)
 		for _, dir := range dirs {
-			// Skip empty or invalid directories
 			if dir == "" {
-				continue
+				dir = "."
 			}
-
-			// Read directory entries
 			entries, err := os.ReadDir(dir)
 			if err != nil {
-				continue // graceful handling of bad PATH entries
+				continue
 			}
-
 			for _, entry := range entries {
-				// We only care about files (or symlinks to files)
 				if entry.IsDir() {
 					continue
 				}
-
 				name := entry.Name()
-				// Check if filename matches prefix
 				if strings.HasPrefix(name, prefix) {
-					// Check if executable
 					info, err := entry.Info()
 					if err != nil {
 						continue
 					}
-					
-					// Check executable bit (0111) matches any user/group/other
 					if info.Mode()&0111 != 0 {
 						addCandidate(name)
 					}
@@ -94,25 +84,39 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// 3. Handle Matches
+	sort.Strings(candidates)
+
+	// Logic for handling matches
 	if len(candidates) == 0 {
-		// No matches: ring bell
-		fmt.Print("\x07")
+		fmt.Print("\x07") // Bell
+		c.lastLine = ""   // Reset state
 		return nil, 0
 	}
 
 	if len(candidates) == 1 {
-		// Single match: complete it
+		c.lastLine = "" // Reset state
 		match := candidates[0]
 		suffix := match[len(prefix):] + " "
 		return [][]rune{[]rune(suffix)}, 0
 	}
 
-	// Multiple matches: in this simplified shell, we do nothing (return nil).
-	// Standard shells might beep or show the list of candidates.
-	// We'll optionally ring the bell to indicate ambiguity if desired, 
-	// but strictly returning nil preserves input which is the safe default.
-	fmt.Print("\x07")
+	// Multiple matches found
+	if c.lastLine == lineStr {
+		// Second Tab press (Consecutive)
+		// Print candidates separated by 2 spaces
+		fmt.Printf("\n%s\n", strings.Join(candidates, "  "))
+		
+		// Ask readline to redraw the prompt below our output
+		c.rl.Refresh()
+		
+		// Reset state so next Tab starts fresh logic
+		c.lastLine = ""
+	} else {
+		// First Tab press
+		fmt.Print("\x07") // Bell
+		c.lastLine = lineStr
+	}
+
 	return nil, 0
 }
 
@@ -227,15 +231,22 @@ func parseArgs(line string) []string {
 }
 
 func main() {
+	// 1. Create the completer
+	completer := &ShellCompleter{}
+
+	// 2. Configure readline
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:       "$ ",
-		AutoComplete: &ShellCompleter{},
+		AutoComplete: completer,
 		VimMode:      false,
 	})
 	if err != nil {
 		panic(err)
 	}
 	defer rl.Close()
+
+	// 3. Inject the rl instance into the completer so it can call Refresh()
+	completer.rl = rl
 
 	for {
 		line, err := rl.Readline()
