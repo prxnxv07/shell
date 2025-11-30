@@ -48,7 +48,8 @@ func findExecutable(cmd string) (string, bool) {
 // parseArgs parses a command line into arguments, supporting:
 // - single quotes
 // - double quotes
-// - backslash escaping OUTSIDE quotes
+// - backslash escaping outside quotes
+// - backslash escaping \" and \\ inside double quotes
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
@@ -72,7 +73,7 @@ func parseArgs(line string) []string {
 			continue
 		}
 
-		// Inside single quotes
+		// Inside single quotes: everything is literal except closing '
 		if inSingle {
 			if ch == '\'' {
 				inSingle = false
@@ -85,14 +86,34 @@ func parseArgs(line string) []string {
 		// Inside double quotes
 		if inDouble {
 			if ch == '"' {
+				// End of double-quoted section
 				inDouble = false
-			} else {
-				b.WriteByte(ch)
+				continue
 			}
+
+			if ch == '\\' {
+				// Backslash in double quotes only escapes ", \ (for this stage)
+				if i+1 < len(line) {
+					next := line[i+1]
+					if next == '"' || next == '\\' {
+						b.WriteByte(next)
+						i++ // Skip the escaped character
+						continue
+					}
+				}
+				// For anything else, keep the backslash literally
+				b.WriteByte('\\')
+				continue
+			}
+
+			// Normal character inside double quotes
+			b.WriteByte(ch)
 			continue
 		}
 
-		// Enter quotes
+		// Not in any quotes
+
+		// Enter single or double quotes
 		if ch == '\'' {
 			inSingle = true
 			continue
@@ -147,10 +168,12 @@ func main() {
 
 		// ---------------- BUILTINS ----------------
 
+		// exit
 		if cmdName == "exit" {
 			os.Exit(0)
 		}
 
+		// pwd
 		if cmdName == "pwd" {
 			cwd, err := os.Getwd()
 			if err != nil {
@@ -161,14 +184,17 @@ func main() {
 			continue
 		}
 
+		// cd (absolute, relative, and ~)
 		if cmdName == "cd" {
 			if len(parts) < 2 {
+				// For now, cd with no args: do nothing
 				continue
 			}
 
 			target := parts[1]
 			original := parts[1]
 
+			// Handle "~"
 			if target == "~" {
 				home := os.Getenv("HOME")
 				if home == "" {
@@ -187,14 +213,17 @@ func main() {
 			if err := os.Chdir(target); err != nil {
 				fmt.Printf("cd: %s: No such file or directory\n", original)
 			}
+
 			continue
 		}
 
+		// echo
 		if cmdName == "echo" {
 			fmt.Println(strings.Join(parts[1:], " "))
 			continue
 		}
 
+		// type
 		if cmdName == "type" {
 			if len(parts) < 2 {
 				fmt.Println("type: not found")
@@ -231,6 +260,7 @@ func main() {
 			continue
 		}
 
+		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
