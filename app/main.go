@@ -164,10 +164,11 @@ func main() {
 			continue
 		}
 
-		// --------- Handle redirection: >, 1>, 2>, >>, 1>> ---------
+		// --------- Handle redirection: >, 1>, 2>, >>, 1>>, 2>> ---------
 		redirectOutFile := ""
 		redirectOutAppend := false
 		redirectErrFile := ""
+		redirectErrAppend := false
 		var filtered []string
 
 		for i := 0; i < len(parts); i++ {
@@ -188,6 +189,13 @@ func main() {
 			case "2>":
 				if i+1 < len(parts) {
 					redirectErrFile = parts[i+1]
+					redirectErrAppend = false
+					i++
+				}
+			case "2>>":
+				if i+1 < len(parts) {
+					redirectErrFile = parts[i+1]
+					redirectErrAppend = true
 					i++
 				}
 			default:
@@ -209,13 +217,14 @@ func main() {
 
 		if redirectOutFile != "" {
 			var f *os.File
-			var err error
+			var ferr error
 			if redirectOutAppend {
-				f, err = os.OpenFile(redirectOutFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+				f, ferr = os.OpenFile(redirectOutFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 			} else {
-				f, err = os.Create(redirectOutFile) // truncates
+				ferr = nil
+				f, ferr = os.Create(redirectOutFile) // truncates
 			}
-			if err != nil {
+			if ferr != nil {
 				fmt.Fprintf(os.Stderr, "cannot open %s\n", redirectOutFile)
 			} else {
 				outFile = f
@@ -225,8 +234,14 @@ func main() {
 		}
 
 		if redirectErrFile != "" {
-			f, err := os.Create(redirectErrFile)
-			if err != nil {
+			var f *os.File
+			var ferr error
+			if redirectErrAppend {
+				f, ferr = os.OpenFile(redirectErrFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+			} else {
+				f, ferr = os.Create(redirectErrFile)
+			}
+			if ferr != nil {
 				fmt.Fprintf(os.Stderr, "cannot open %s\n", redirectErrFile)
 			} else {
 				errFile = f
