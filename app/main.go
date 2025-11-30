@@ -83,27 +83,33 @@ func main() {
 			continue
 		}
 
-		// cd (absolute + relative paths)
+		// cd (absolute, relative, and ~)
 		if cmdName == "cd" {
 			if len(parts) < 2 {
-				// For this stage, cd with no args: do nothing
+				// No argument — do nothing for now
 				continue
 			}
 
 			target := parts[1]
 
-			// For this stage, we just treat target as-is.
-			// This handles:
-			// - absolute: /usr/local/bin
-			// - relative: ., .., ./dir, dir, dir/subdir, etc.
+			// Handle "~"
+			if target == "~" {
+				home := os.Getenv("HOME")
+				if home == "" {
+					fmt.Println("cd: HOME not set")
+					continue
+				}
+				target = home
+			}
+
 			info, err := os.Stat(target)
 			if err != nil || !info.IsDir() {
-				fmt.Printf("cd: %s: No such file or directory\n", target)
+				fmt.Printf("cd: %s: No such file or directory\n", parts[1])
 				continue
 			}
 
 			if err := os.Chdir(target); err != nil {
-				fmt.Printf("cd: %s: No such file or directory\n", target)
+				fmt.Printf("cd: %s: No such file or directory\n", parts[1])
 			}
 
 			continue
@@ -152,7 +158,6 @@ func main() {
 			continue
 		}
 
-		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
