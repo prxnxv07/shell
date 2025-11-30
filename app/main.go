@@ -164,31 +164,40 @@ func main() {
 			continue
 		}
 
-		// --------- Handle output redirection: >, 1>, 2> ---------
+		// --------- Handle redirection: >, 1>, 2>, >>, 1>> ---------
 		redirectOutFile := ""
+		redirectOutAppend := false
 		redirectErrFile := ""
 		var filtered []string
 
 		for i := 0; i < len(parts); i++ {
 			token := parts[i]
-			if token == ">" || token == "1>" {
+			switch token {
+			case ">", "1>":
 				if i+1 < len(parts) {
 					redirectOutFile = parts[i+1]
-					i++ // skip filename
+					redirectOutAppend = false
+					i++
 				}
-			} else if token == "2>" {
+			case ">>", "1>>":
+				if i+1 < len(parts) {
+					redirectOutFile = parts[i+1]
+					redirectOutAppend = true
+					i++
+				}
+			case "2>":
 				if i+1 < len(parts) {
 					redirectErrFile = parts[i+1]
-					i++ // skip filename
+					i++
 				}
-			} else {
+			default:
 				filtered = append(filtered, token)
 			}
 		}
 
 		parts = filtered
 		if len(parts) == 0 {
-			// Only redirection with no command: do nothing
+			// Only redirections with no command: do nothing
 			continue
 		}
 
@@ -199,7 +208,13 @@ func main() {
 		var errFile *os.File
 
 		if redirectOutFile != "" {
-			f, err := os.Create(redirectOutFile)
+			var f *os.File
+			var err error
+			if redirectOutAppend {
+				f, err = os.OpenFile(redirectOutFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+			} else {
+				f, err = os.Create(redirectOutFile) // truncates
+			}
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "cannot open %s\n", redirectOutFile)
 			} else {
@@ -318,8 +333,8 @@ func main() {
 
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
-		cmd.Stdout = out       // redirected or normal stdout
-		cmd.Stderr = errOut    // redirected or normal stderr
+		cmd.Stdout = out
+		cmd.Stderr = errOut
 
 		_ = cmd.Run()
 	}
