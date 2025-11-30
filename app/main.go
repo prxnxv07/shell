@@ -413,6 +413,18 @@ func main() {
 								}
 								f.Close()
 							}
+						} else if len(argv) >= 3 && argv[1] == "-w" {
+							// NEW: Handle history -w <path>
+							filePath := argv[2]
+							f, err := os.Create(filePath)
+							if err != nil {
+								fmt.Fprintf(errOut, "history: %s: cannot create history file\n", filePath)
+							} else {
+								for _, cmd := range commandHistory {
+									fmt.Fprintln(f, cmd)
+								}
+								f.Close()
+							}
 						} else {
 							start := 0
 							if len(argv) > 1 {
