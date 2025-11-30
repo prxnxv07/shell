@@ -146,12 +146,16 @@ func parseArgs(line string) []string {
 // is a prefix of exactly one builtin ("echo" or "exit"), completes it and
 // adds a trailing space. Otherwise returns line unchanged.
 func autocompleteBuiltins(lineSoFar string) string {
-	// Find last "word" (after last space or tab)
+	// Find last separator (space or tab)
 	lastIdx := strings.LastIndexAny(lineSoFar, " \t")
-	prefix := lineSoFar
-	word := lineSoFar
-	if lastIdx != -1 {
-		prefix = lineSoFar[:lastIdx+1]
+
+	var prefix, word string
+	if lastIdx == -1 {
+		// No spaces: whole line is the word
+		prefix = ""
+		word = lineSoFar
+	} else {
+		prefix = lineSoFar[:lastIdx+1]   // keep the space
 		word = lineSoFar[lastIdx+1:]
 	}
 
@@ -172,13 +176,13 @@ func autocompleteBuiltins(lineSoFar string) string {
 	}
 
 	completed := matches[0]
-	// Add a space after the completed command
+	// Replace the word with the completed builtin + space
 	return prefix + completed + " "
 }
 
 // readLine reads a line from stdin, handling TAB for builtin autocompletion.
-// IMPORTANT: we do NOT echo characters ourselves.
-// The tester prints what the user types; we only print the *completion suffix*.
+// We do NOT echo characters ourselves. The PTY or tester handles what the user typed.
+// On TAB, we only print the completion suffix.
 func readLine(reader *bufio.Reader) (string, error) {
 	var buf []rune
 
@@ -189,7 +193,7 @@ func readLine(reader *bufio.Reader) (string, error) {
 		}
 
 		if r == '\n' {
-			// End of line, return without printing anything.
+			// End of line
 			return string(buf), nil
 		}
 
@@ -198,7 +202,6 @@ func readLine(reader *bufio.Reader) (string, error) {
 			lineSoFar := string(buf)
 			newLine := autocompleteBuiltins(lineSoFar)
 			if newLine != lineSoFar {
-				// Print only the extra completed part
 				extra := newLine[len(lineSoFar):]
 				fmt.Fprint(os.Stdout, extra)
 				buf = []rune(newLine)
@@ -206,7 +209,7 @@ func readLine(reader *bufio.Reader) (string, error) {
 			continue
 		}
 
-		// Normal character: just store it, don't echo.
+		// Normal character: store it, don't echo.
 		buf = append(buf, r)
 	}
 }
