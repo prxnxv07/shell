@@ -1,15 +1,62 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/chzyer/readline"
 )
 
-// findExecutable searches for cmd in PATH and returns the full path if found & executable.
+// Simple autocomplete implementation
+type ShellCompleter struct{}
+
+func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int) {
+	// convert rune to string for easier processing
+	lineStr := string(line)
+	
+	// We only want to autocomplete the last word
+	// Find the start of the word being typed
+	var startIdx int
+	// Search backwards from cursor for a space
+	for i := pos - 1; i >= 0; i-- {
+		if line[i] == ' ' {
+			startIdx = i + 1
+			break
+		}
+	}
+	
+	word := lineStr[startIdx:pos]
+
+	if word == "" {
+		return nil, 0
+	}
+
+	// Commands to complete
+	builtins := []string{"echo", "exit", "type"}
+	var candidates []string
+
+	for _, b := range builtins {
+		if strings.HasPrefix(b, word) {
+			candidates = append(candidates, b)
+		}
+	}
+
+	// If we have a single match, we return it with a space appended
+	if len(candidates) == 1 {
+		// chzyer/readline expects the string to insert, and the length of the
+		// original word to replace.
+		// We add a space to the end for convenience.
+		completion := candidates[0] + " "
+		return [][]rune{[]rune(completion)}, len(word)
+	}
+
+	return nil, 0
+}
+
+// findExecutable searches for cmd in PATH
 func findExecutable(cmd string) (string, bool) {
 	pathEnv := os.Getenv("PATH")
 	if pathEnv == "" {
@@ -42,7 +89,7 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
-// parseArgs parses a command line into arguments, supporting quotes and escapes.
+// parseArgs parses a command line into arguments
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
@@ -121,94 +168,24 @@ func parseArgs(line string) []string {
 	return args
 }
 
-// autocompleteBuiltins attempts to complete the current word against valid builtins.
-func autocompleteBuiltins(lineSoFar string) string {
-	// 1. Find the last word in the buffer
-	lastIdx := strings.LastIndexAny(lineSoFar, " \t")
-	var prefix, word string
-	if lastIdx == -1 {
-		prefix = ""
-		word = lineSoFar
-	} else {
-		prefix = lineSoFar[:lastIdx+1]
-		word = lineSoFar[lastIdx+1:]
-	}
-
-	// If there is no word started, don't autocomplete
-	if word == "" {
-		return lineSoFar
-	}
-
-	// 2. Define the list of builtins we want to autocomplete
-	builtins := []string{"echo", "exit", "type"}
-	
-	// 3. Find matches
-	var matches []string
-	for _, b := range builtins {
-		if strings.HasPrefix(b, word) {
-			matches = append(matches, b)
-		}
-	}
-
-	// 4. If exactly one match, complete it with a trailing space
-	if len(matches) == 1 {
-		completed := matches[0]
-		return prefix + completed + " "
-	}
-
-	return lineSoFar
-}
-
-// readLine reads from stdin byte-by-byte to handle the TAB key.
-func readLine(reader *bufio.Reader) (string, error) {
-	var buf []rune
-
-	for {
-		r, _, err := reader.ReadRune()
-		if err != nil {
-			return "", err
-		}
-
-		if r == '\n' {
-			return string(buf), nil
-		}
-
-		if r == '\t' {
-			lineSoFar := string(buf)
-			newLine := autocompleteBuiltins(lineSoFar)
-			
-			// If autocompletion changed the line
-			if newLine != lineSoFar {
-				// Calculate only the characters we need to append
-				// e.g., buf="ech", newLine="echo " -> extra="o "
-				if len(newLine) > len(lineSoFar) {
-					extra := newLine[len(lineSoFar):]
-					fmt.Fprint(os.Stdout, extra)
-					buf = []rune(newLine)
-				}
-			}
-			continue
-		}
-
-		// Store normal characters
-		buf = append(buf, r)
-	}
-}
-
 func main() {
-	reader := bufio.NewReader(os.Stdin)
+	// Configure readline
+	rl, err := readline.NewEx(&readline.Config{
+		Prompt:       "$ ",
+		AutoComplete: &ShellCompleter{},
+		// Disable bell/sound to keep output clean
+		VimMode:      false,
+	})
+	if err != nil {
+		panic(err)
+	}
+	defer rl.Close()
 
 	for {
-		fmt.Fprint(os.Stdout, "$ ")
-
-		line, err := readLine(reader)
-		if err != nil {
-			// Handle EOF (Ctrl+D) gracefully
-			if err.Error() == "EOF" {
-				os.Exit(0)
-			}
-			fmt.Fprintln(os.Stderr, "Error reading input:", err)
-			os.Exit(1)
+		// Readline handles printing the prompt "$ " and the Tab logic
+		line, err := rl.Readline()
+		if err != nil { // handles Ctrl+D (EOF) and Ctrl+C
+			break
 		}
 
 		line = strings.TrimSpace(line)
@@ -221,7 +198,7 @@ func main() {
 			continue
 		}
 
-		// --------- Redirection Parsing ---------
+		// --------- Redirection Parsing (Preserved from your code) ---------
 		redirectOutFile := ""
 		redirectOutAppend := false
 		redirectErrFile := ""
