@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -11,10 +12,12 @@ var _ = fmt.Fprint
 var _ = os.Stdout
 
 func main() {
+	reader := bufio.NewReader(os.Stdin)
+
 	for {
 		fmt.Fprint(os.Stdout, "$ ")
 
-		command, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		command, err := reader.ReadString('\n')
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error reading input:", err)
 			os.Exit(1)
@@ -27,7 +30,7 @@ func main() {
 
 		parts := strings.Fields(line)
 
-        // builtin exit
+		// builtin exit
 		if line == "exit 0" {
 			os.Exit(0)
 		}
@@ -41,7 +44,7 @@ func main() {
 		// builtin type
 		if parts[0] == "type" {
 			if len(parts) < 2 {
-				// For now, behavior not specified; treat as not found
+				// Not specified, but we can mimic "not found" style
 				fmt.Println("type: not found")
 				continue
 			}
@@ -55,9 +58,51 @@ func main() {
 				"type": true,
 			}
 
+			// 1. Check if builtin
 			if builtins[arg] {
 				fmt.Printf("%s is a shell builtin\n", arg)
-			} else {
+				continue
+			}
+
+			// 2. Search in PATH
+			pathEnv := os.Getenv("PATH")
+			if pathEnv == "" {
+				fmt.Printf("%s: not found\n", arg)
+				continue
+			}
+
+			dirs := strings.Split(pathEnv, string(os.PathListSeparator))
+			found := false
+
+			for _, dir := range dirs {
+				if dir == "" {
+					// Empty entry in PATH usually means current directory
+					dir = "."
+				}
+
+				fullPath := filepath.Join(dir, arg)
+
+				info, err := os.Stat(fullPath)
+				if err != nil {
+					// file does not exist or cannot be stat'ed; skip
+					continue
+				}
+
+				// skip if directory or non-regular
+				if !info.Mode().IsRegular() {
+					continue
+				}
+
+				// Check execute permissions: any of the exec bits set
+				if info.Mode()&0111 != 0 {
+					fmt.Printf("%s is %s\n", arg, fullPath)
+					found = true
+					break
+				}
+				// If file exists but is not executable, skip (as per spec)
+			}
+
+			if !found {
 				fmt.Printf("%s: not found\n", arg)
 			}
 			continue
