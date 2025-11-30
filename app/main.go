@@ -31,16 +31,14 @@ func findExecutable(cmd string) (string, bool) {
 
 		info, err := os.Stat(fullPath)
 		if err != nil {
-			// file does not exist or cannot be stat'ed; skip
 			continue
 		}
 
-		// skip if directory or non-regular
 		if !info.Mode().IsRegular() {
 			continue
 		}
 
-		// Check execute permissions: any of the exec bits set
+		// any execute bit set
 		if info.Mode()&0111 != 0 {
 			return fullPath, true
 		}
@@ -74,6 +72,17 @@ func main() {
 			os.Exit(0)
 		}
 
+		// builtin pwd
+		if cmdName == "pwd" {
+			cwd, err := os.Getwd()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "pwd: error")
+			} else {
+				fmt.Println(cwd)
+			}
+			continue
+		}
+
 		// builtin echo
 		if cmdName == "echo" {
 			fmt.Println(strings.Join(parts[1:], " "))
@@ -89,11 +98,11 @@ func main() {
 
 			arg := parts[1]
 
-			// list of builtins
 			builtins := map[string]bool{
 				"echo": true,
 				"exit": true,
 				"type": true,
+				"pwd":  true,
 			}
 
 			// 1. Check if builtin
@@ -117,12 +126,12 @@ func main() {
 			continue
 		}
 
-		// Execute external program with arguments
+		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 
-		_ = cmd.Run() // Ignore error for now as Codecrafters doesn't require special handling
+		_ = cmd.Run()
 	}
 }
