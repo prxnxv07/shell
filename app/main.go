@@ -296,7 +296,6 @@ func main() {
 				}
 			}
 			f.Close()
-			// Mark these loaded commands as already written
 			historyWrittenIdx = len(commandHistory)
 		}
 	}
@@ -415,6 +414,17 @@ func main() {
 
 					switch name {
 					case "exit":
+						// Write unwritten history to HISTFILE if it exists
+						histFileEnv := os.Getenv("HISTFILE")
+						if histFileEnv != "" {
+							f, err := os.OpenFile(histFileEnv, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+							if err == nil {
+								for i := historyWrittenIdx; i < len(commandHistory); i++ {
+									fmt.Fprintln(f, commandHistory[i])
+								}
+								f.Close()
+							}
+						}
 						os.Exit(0)
 					case "history":
 						if len(argv) >= 3 && argv[1] == "-r" {
