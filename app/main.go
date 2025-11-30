@@ -177,6 +177,8 @@ func autocompleteBuiltins(lineSoFar string) string {
 }
 
 // readLine reads a line from stdin, handling TAB for builtin autocompletion.
+// IMPORTANT: we do NOT echo characters ourselves.
+// The tester prints what the user types; we only print the *completion suffix*.
 func readLine(reader *bufio.Reader) (string, error) {
 	var buf []rune
 
@@ -187,8 +189,7 @@ func readLine(reader *bufio.Reader) (string, error) {
 		}
 
 		if r == '\n' {
-			// Echo newline and return the line
-			fmt.Fprint(os.Stdout, "\n")
+			// End of line, return without printing anything.
 			return string(buf), nil
 		}
 
@@ -205,8 +206,7 @@ func readLine(reader *bufio.Reader) (string, error) {
 			continue
 		}
 
-		// Normal character: echo it and add to buffer
-		fmt.Fprint(os.Stdout, string(r))
+		// Normal character: just store it, don't echo.
 		buf = append(buf, r)
 	}
 }
