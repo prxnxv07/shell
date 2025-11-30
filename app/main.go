@@ -164,6 +164,45 @@ func main() {
 			continue
 		}
 
+		// --------- Handle output redirection: > and 1> ---------
+		redirectFile := ""
+		var filtered []string
+
+		for i := 0; i < len(parts); i++ {
+			token := parts[i]
+			if token == ">" || token == "1>" {
+				// Take the next token as the filename
+				if i+1 < len(parts) {
+					redirectFile = parts[i+1]
+					i++ // skip filename
+				}
+			} else {
+				filtered = append(filtered, token)
+			}
+		}
+
+		parts = filtered
+		if len(parts) == 0 {
+			// Only redirection with no command: do nothing
+			continue
+		}
+
+		// Where normal output should go (stdout by default, or file if redirected)
+		out := os.Stdout
+		var outFile *os.File
+		if redirectFile != "" {
+			f, err := os.Create(redirectFile)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "cannot open %s\n", redirectFile)
+			} else {
+				outFile = f
+				out = f
+				// We won't bother closing immediately; the program is short-lived
+				// but we could defer outFile.Close() here if we wanted.
+				defer outFile.Close()
+			}
+		}
+
 		cmdName := parts[0]
 
 		// ---------------- BUILTINS ----------------
@@ -179,7 +218,7 @@ func main() {
 			if err != nil {
 				fmt.Fprintln(os.Stderr, "pwd: error")
 			} else {
-				fmt.Println(cwd)
+				fmt.Fprintln(out, cwd)
 			}
 			continue
 		}
@@ -198,7 +237,7 @@ func main() {
 			if target == "~" {
 				home := os.Getenv("HOME")
 				if home == "" {
-					fmt.Println("cd: HOME not set")
+					fmt.Fprintln(os.Stderr, "cd: HOME not set")
 					continue
 				}
 				target = home
@@ -206,12 +245,12 @@ func main() {
 
 			info, err := os.Stat(target)
 			if err != nil || !info.IsDir() {
-				fmt.Printf("cd: %s: No such file or directory\n", original)
+				fmt.Fprintf(os.Stderr, "cd: %s: No such file or directory\n", original)
 				continue
 			}
 
 			if err := os.Chdir(target); err != nil {
-				fmt.Printf("cd: %s: No such file or directory\n", original)
+				fmt.Fprintf(os.Stderr, "cd: %s: No such file or directory\n", original)
 			}
 
 			continue
@@ -219,14 +258,14 @@ func main() {
 
 		// echo
 		if cmdName == "echo" {
-			fmt.Println(strings.Join(parts[1:], " "))
+			fmt.Fprintln(out, strings.Join(parts[1:], " "))
 			continue
 		}
 
 		// type
 		if cmdName == "type" {
 			if len(parts) < 2 {
-				fmt.Println("type: not found")
+				fmt.Fprintln(out, "type: not found")
 				continue
 			}
 
@@ -241,14 +280,14 @@ func main() {
 			}
 
 			if builtins[arg] {
-				fmt.Printf("%s is a shell builtin\n", arg)
+				fmt.Fprintf(out, "%s is a shell builtin\n", arg)
 				continue
 			}
 
 			if fullPath, ok := findExecutable(arg); ok {
-				fmt.Printf("%s is %s\n", arg, fullPath)
+				fmt.Fprintf(out, "%s is %s\n", arg, fullPath)
 			} else {
-				fmt.Printf("%s: not found\n", arg)
+				fmt.Fprintf(out, "%s: not found\n", arg)
 			}
 			continue
 		}
@@ -256,15 +295,15 @@ func main() {
 		// ---------------- EXTERNAL COMMANDS ----------------
 
 		if _, ok := findExecutable(cmdName); !ok {
-			fmt.Printf("%s: command not found\n", cmdName)
+			// error messages are not redirected (they go to stderr)
+			fmt.Fprintf(os.Stderr, "%s: command not found\n", cmdName)
 			continue
 		}
 
-		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
+		cmd.Stdout = out        // redirected or normal stdout
+		cmd.Stderr = os.Stderr  // errors never redirected in this stage
 
 		_ = cmd.Run()
 	}
