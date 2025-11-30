@@ -45,14 +45,16 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
-// parseArgs parses a command line into arguments, supporting single quotes.
-// - Text inside '...': taken literally (no special meaning, spaces preserved).
+// parseArgs parses a command line into arguments, supporting single and double quotes.
+// - Text inside '...': taken literally, spaces preserved.
+// - Text inside "...": taken literally, spaces preserved (no special $ or \ handling yet).
 // - Whitespace outside quotes: separates arguments (collapsed).
-// - Adjacent quoted segments are concatenated: 'hello''world' -> "helloworld".
+// - Adjacent quoted segments are concatenated: 'hello'"world" -> "helloworld".
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
 	inSingle := false
+	inDouble := false
 
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
@@ -67,10 +69,23 @@ func parseArgs(line string) []string {
 			continue
 		}
 
-		// Not in quotes
+		if inDouble {
+			if ch == '"' {
+				// End of double-quoted section
+				inDouble = false
+			} else {
+				b.WriteByte(ch)
+			}
+			continue
+		}
+
+		// Not in any quotes
 		if ch == '\'' {
-			// Start single-quoted section
 			inSingle = true
+			continue
+		}
+		if ch == '"' {
+			inDouble = true
 			continue
 		}
 
@@ -138,7 +153,7 @@ func main() {
 		// cd (absolute, relative, and ~)
 		if cmdName == "cd" {
 			if len(parts) < 2 {
-				// For now, cd with no args: do nothing
+				// For now, cd with no args: do nothing (later stage may change to $HOME)
 				continue
 			}
 
@@ -211,7 +226,7 @@ func main() {
 			continue
 		}
 
-		// Use cmdName so argv[0] is exactly what the user typed
+		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
