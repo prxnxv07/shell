@@ -4,12 +4,50 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
 var _ = fmt.Fprint
 var _ = os.Stdout
+
+// findExecutable searches for cmd in PATH and returns the full path if found & executable.
+func findExecutable(cmd string) (string, bool) {
+	pathEnv := os.Getenv("PATH")
+	if pathEnv == "" {
+		return "", false
+	}
+
+	dirs := strings.Split(pathEnv, string(os.PathListSeparator))
+
+	for _, dir := range dirs {
+		if dir == "" {
+			// Empty entry means current directory
+			dir = "."
+		}
+
+		fullPath := filepath.Join(dir, cmd)
+
+		info, err := os.Stat(fullPath)
+		if err != nil {
+			// file does not exist or cannot be stat'ed; skip
+			continue
+		}
+
+		// skip if directory or non-regular
+		if !info.Mode().IsRegular() {
+			continue
+		}
+
+		// Check execute permissions: any of the exec bits set
+		if info.Mode()&0111 != 0 {
+			return fullPath, true
+		}
+	}
+
+	return "", false
+}
 
 func main() {
 	reader := bufio.NewReader(os.Stdin)
@@ -29,22 +67,22 @@ func main() {
 		}
 
 		parts := strings.Fields(line)
+		cmdName := parts[0]
 
 		// builtin exit
-		if parts[0] == "exit" {
+		if cmdName == "exit" {
 			os.Exit(0)
 		}
 
 		// builtin echo
-		if parts[0] == "echo" {
+		if cmdName == "echo" {
 			fmt.Println(strings.Join(parts[1:], " "))
 			continue
 		}
 
 		// builtin type
-		if parts[0] == "type" {
+		if cmdName == "type" {
 			if len(parts) < 2 {
-				// Not specified, but we can mimic "not found" style
 				fmt.Println("type: not found")
 				continue
 			}
@@ -64,51 +102,28 @@ func main() {
 				continue
 			}
 
-			// 2. Search in PATH
-			pathEnv := os.Getenv("PATH")
-			if pathEnv == "" {
-				fmt.Printf("%s: not found\n", arg)
-				continue
-			}
-
-			dirs := strings.Split(pathEnv, string(os.PathListSeparator))
-			found := false
-
-			for _, dir := range dirs {
-				if dir == "" {
-					// Empty entry in PATH usually means current directory
-					dir = "."
-				}
-
-				fullPath := filepath.Join(dir, arg)
-
-				info, err := os.Stat(fullPath)
-				if err != nil {
-					// file does not exist or cannot be stat'ed; skip
-					continue
-				}
-
-				// skip if directory or non-regular
-				if !info.Mode().IsRegular() {
-					continue
-				}
-
-				// Check execute permissions: any of the exec bits set
-				if info.Mode()&0111 != 0 {
-					fmt.Printf("%s is %s\n", arg, fullPath)
-					found = true
-					break
-				}
-				// If file exists but is not executable, skip (as per spec)
-			}
-
-			if !found {
+			// 2. Search in PATH for external executable
+			if fullPath, ok := findExecutable(arg); ok {
+				fmt.Printf("%s is %s\n", arg, fullPath)
+			} else {
 				fmt.Printf("%s: not found\n", arg)
 			}
 			continue
 		}
 
-		// unknown command
-		fmt.Println(line + ": command not found")
+		// Non-builtin: run external program
+		fullPath, ok := findExecutable(cmdName)
+		if !ok {
+			fmt.Printf("%s: command not found\n", cmdName)
+			continue
+		}
+
+		// Execute external program with arguments
+		cmd := exec.Command(fullPath, parts[1:]...)
+		cmd.Stdin = os.Stdin
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+
+		_ = cmd.Run() // Ignore error for now as Codecrafters doesn't require special handling
 	}
 }
