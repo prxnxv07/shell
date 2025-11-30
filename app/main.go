@@ -9,9 +9,6 @@ import (
 	"strings"
 )
 
-var _ = fmt.Fprint
-var _ = os.Stdout
-
 // findExecutable searches for cmd in PATH and returns the full path if found & executable.
 func findExecutable(cmd string) (string, bool) {
 	pathEnv := os.Getenv("PATH")
@@ -45,11 +42,7 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
-// parseArgs parses a command line into arguments, supporting:
-// - single quotes
-// - double quotes
-// - backslash escaping outside quotes
-// - backslash escaping \" and \\ inside double quotes
+// parseArgs parses a command line into arguments, supporting quotes and escapes.
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
@@ -60,20 +53,17 @@ func parseArgs(line string) []string {
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
 
-		// Handle escaped character (outside quotes only)
 		if escaped {
 			b.WriteByte(ch)
 			escaped = false
 			continue
 		}
 
-		// Backslash escape ONLY when not inside quotes
 		if !inSingle && !inDouble && ch == '\\' {
 			escaped = true
 			continue
 		}
 
-		// Inside single quotes: everything is literal except closing '
 		if inSingle {
 			if ch == '\'' {
 				inSingle = false
@@ -83,37 +73,27 @@ func parseArgs(line string) []string {
 			continue
 		}
 
-		// Inside double quotes
 		if inDouble {
 			if ch == '"' {
-				// End of double-quoted section
 				inDouble = false
 				continue
 			}
-
 			if ch == '\\' {
-				// Backslash in double quotes only escapes ", \ (for this stage)
 				if i+1 < len(line) {
 					next := line[i+1]
 					if next == '"' || next == '\\' {
 						b.WriteByte(next)
-						i++ // Skip the escaped character
+						i++
 						continue
 					}
 				}
-				// For anything else, keep the backslash literally
 				b.WriteByte('\\')
 				continue
 			}
-
-			// Normal character inside double quotes
 			b.WriteByte(ch)
 			continue
 		}
 
-		// Not in any quotes
-
-		// Enter single or double quotes
 		if ch == '\'' {
 			inSingle = true
 			continue
@@ -123,7 +103,6 @@ func parseArgs(line string) []string {
 			continue
 		}
 
-		// Whitespace delimiter (only outside quotes)
 		if ch == ' ' || ch == '\t' {
 			if b.Len() > 0 {
 				args = append(args, b.String())
@@ -142,47 +121,45 @@ func parseArgs(line string) []string {
 	return args
 }
 
-// autocompleteBuiltins takes the current line buffer and, if the last word
-// is a prefix of exactly one builtin ("echo" or "exit"), completes it and
-// adds a trailing space. Otherwise returns line unchanged.
+// autocompleteBuiltins attempts to complete the current word against valid builtins.
 func autocompleteBuiltins(lineSoFar string) string {
-	// Find last separator (space or tab)
+	// 1. Find the last word in the buffer
 	lastIdx := strings.LastIndexAny(lineSoFar, " \t")
-
 	var prefix, word string
 	if lastIdx == -1 {
-		// No spaces: whole line is the word
 		prefix = ""
 		word = lineSoFar
 	} else {
-		prefix = lineSoFar[:lastIdx+1]   // keep the space
+		prefix = lineSoFar[:lastIdx+1]
 		word = lineSoFar[lastIdx+1:]
 	}
 
+	// If there is no word started, don't autocomplete
 	if word == "" {
 		return lineSoFar
 	}
 
-	builtins := []string{"echo", "exit"}
-	matches := []string{}
+	// 2. Define the list of builtins we want to autocomplete
+	builtins := []string{"echo", "exit", "type"}
+	
+	// 3. Find matches
+	var matches []string
 	for _, b := range builtins {
 		if strings.HasPrefix(b, word) {
 			matches = append(matches, b)
 		}
 	}
 
-	if len(matches) != 1 {
-		return lineSoFar
+	// 4. If exactly one match, complete it with a trailing space
+	if len(matches) == 1 {
+		completed := matches[0]
+		return prefix + completed + " "
 	}
 
-	completed := matches[0]
-	// Replace the word with the completed builtin + space
-	return prefix + completed + " "
+	return lineSoFar
 }
 
-// readLine reads a line from stdin, handling TAB for builtin autocompletion.
-// We do NOT echo characters ourselves. The PTY or tester handles what the user typed.
-// On TAB, we only print the completion suffix.
+// readLine reads from stdin byte-by-byte to handle the TAB key.
 func readLine(reader *bufio.Reader) (string, error) {
 	var buf []rune
 
@@ -193,23 +170,27 @@ func readLine(reader *bufio.Reader) (string, error) {
 		}
 
 		if r == '\n' {
-			// End of line
 			return string(buf), nil
 		}
 
 		if r == '\t' {
-			// Attempt autocomplete on the current buffer
 			lineSoFar := string(buf)
 			newLine := autocompleteBuiltins(lineSoFar)
+			
+			// If autocompletion changed the line
 			if newLine != lineSoFar {
-				extra := newLine[len(lineSoFar):]
-				fmt.Fprint(os.Stdout, extra)
-				buf = []rune(newLine)
+				// Calculate only the characters we need to append
+				// e.g., buf="ech", newLine="echo " -> extra="o "
+				if len(newLine) > len(lineSoFar) {
+					extra := newLine[len(lineSoFar):]
+					fmt.Fprint(os.Stdout, extra)
+					buf = []rune(newLine)
+				}
 			}
 			continue
 		}
 
-		// Normal character: store it, don't echo.
+		// Store normal characters
 		buf = append(buf, r)
 	}
 }
@@ -222,6 +203,10 @@ func main() {
 
 		line, err := readLine(reader)
 		if err != nil {
+			// Handle EOF (Ctrl+D) gracefully
+			if err.Error() == "EOF" {
+				os.Exit(0)
+			}
 			fmt.Fprintln(os.Stderr, "Error reading input:", err)
 			os.Exit(1)
 		}
@@ -236,7 +221,7 @@ func main() {
 			continue
 		}
 
-		// --------- Handle redirection: >, 1>, 2>, >>, 1>>, 2>> ---------
+		// --------- Redirection Parsing ---------
 		redirectOutFile := ""
 		redirectOutAppend := false
 		redirectErrFile := ""
@@ -277,24 +262,22 @@ func main() {
 
 		parts = filtered
 		if len(parts) == 0 {
-			// Only redirections with no command: do nothing
 			continue
 		}
 
-		// Where stdout and stderr should go
 		out := os.Stdout
 		errOut := os.Stderr
 		var outFile *os.File
 		var errFile *os.File
 
 		if redirectOutFile != "" {
-			var f *os.File
-			var ferr error
+			flag := os.O_CREATE | os.O_WRONLY
 			if redirectOutAppend {
-				f, ferr = os.OpenFile(redirectOutFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+				flag |= os.O_APPEND
 			} else {
-				f, ferr = os.Create(redirectOutFile) // truncates
+				flag |= os.O_TRUNC
 			}
+			f, ferr := os.OpenFile(redirectOutFile, flag, 0644)
 			if ferr != nil {
 				fmt.Fprintf(os.Stderr, "cannot open %s\n", redirectOutFile)
 			} else {
@@ -305,13 +288,13 @@ func main() {
 		}
 
 		if redirectErrFile != "" {
-			var f *os.File
-			var ferr error
+			flag := os.O_CREATE | os.O_WRONLY
 			if redirectErrAppend {
-				f, ferr = os.OpenFile(redirectErrFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+				flag |= os.O_APPEND
 			} else {
-				f, ferr = os.Create(redirectErrFile)
+				flag |= os.O_TRUNC
 			}
+			f, ferr := os.OpenFile(redirectErrFile, flag, 0644)
 			if ferr != nil {
 				fmt.Fprintf(os.Stderr, "cannot open %s\n", redirectErrFile)
 			} else {
@@ -325,12 +308,10 @@ func main() {
 
 		// ---------------- BUILTINS ----------------
 
-		// exit
 		if cmdName == "exit" {
 			os.Exit(0)
 		}
 
-		// pwd
 		if cmdName == "pwd" {
 			cwd, err := os.Getwd()
 			if err != nil {
@@ -341,17 +322,13 @@ func main() {
 			continue
 		}
 
-		// cd (absolute, relative, and ~)
 		if cmdName == "cd" {
 			if len(parts) < 2 {
-				// For now, cd with no args: do nothing
 				continue
 			}
-
 			target := parts[1]
 			original := parts[1]
 
-			// Handle "~"
 			if target == "~" {
 				home := os.Getenv("HOME")
 				if home == "" {
@@ -370,17 +347,14 @@ func main() {
 			if err := os.Chdir(target); err != nil {
 				fmt.Fprintf(errOut, "cd: %s: No such file or directory\n", original)
 			}
-
 			continue
 		}
 
-		// echo
 		if cmdName == "echo" {
 			fmt.Fprintln(out, strings.Join(parts[1:], " "))
 			continue
 		}
 
-		// type
 		if cmdName == "type" {
 			if len(parts) < 2 {
 				fmt.Fprintln(out, "type: not found")
@@ -388,7 +362,6 @@ func main() {
 			}
 
 			arg := parts[1]
-
 			builtins := map[string]bool{
 				"echo": true,
 				"exit": true,
