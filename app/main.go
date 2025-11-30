@@ -24,8 +24,15 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// Extract the prefix the user has typed so far (e.g., "ech")
+	// Extract the prefix the user has typed so far (e.g., "ech" or "xyz")
 	prefix := string(line[startIdx:pos])
+	
+	// If the user hasn't typed anything yet, strictly speaking, we usually don't
+	// autocomplete builtins in this simplified shell, or we might show all.
+	// For this specific stage, we focus on the prefix check.
+	if prefix == "" {
+		return nil, 0
+	}
 
 	builtins := []string{"echo", "exit", "type"}
 	var candidates []string
@@ -36,18 +43,19 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// Only autocomplete if there is exactly one match
+	// Case 1: Exactly one match -> Autocomplete
 	if len(candidates) == 1 {
 		match := candidates[0]
-		// Calculate the suffix (the part that needs to be added)
-		// e.g. match="echo", prefix="ech" -> suffix="o"
 		suffix := match[len(prefix):] + " "
-		
-		// Return the suffix as the candidate.
-		// Return 0 as the length, telling readline to 'replace 0 characters' (i.e., append).
 		return [][]rune{[]rune(suffix)}, 0
 	}
 
+	// Case 2: No matches -> Ring the bell
+	if len(candidates) == 0 {
+		fmt.Print("\x07") // \x07 is the ASCII Bell character
+	}
+
+	// Case 3: Multiple matches (or zero matches) -> Do nothing to the line
 	return nil, 0
 }
 
@@ -174,10 +182,8 @@ func main() {
 	defer rl.Close()
 
 	for {
-		// Readline handles the prompt display and the TAB logic
 		line, err := rl.Readline()
 		if err != nil {
-			// Handle EOF (Ctrl+D) or errors
 			break
 		}
 
