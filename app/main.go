@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv" // Added for history <n> parsing
 	"strings"
 	"sync"
 
@@ -42,7 +43,6 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// Added "history" to builtins list for autocomplete
 	builtins := []string{"echo", "exit", "type", "pwd", "cd", "history"}
 	for _, b := range builtins {
 		if strings.HasPrefix(b, prefix) {
@@ -144,7 +144,6 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
-// parseArgs parses the line into arguments, handling quotes and splitting pipes
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
@@ -205,7 +204,6 @@ func parseArgs(line string) []string {
 			continue
 		}
 
-		// Handle Pipe Operator outside quotes
 		if ch == '|' {
 			if b.Len() > 0 {
 				args = append(args, b.String())
@@ -281,7 +279,6 @@ func main() {
 	defer rl.Close()
 	completer.rl = rl
 
-	// Store history of commands
 	var commandHistory []string
 
 	for {
@@ -294,7 +291,6 @@ func main() {
 			continue
 		}
 
-		// Add to history
 		commandHistory = append(commandHistory, line)
 
 		allParts := parseArgs(line)
@@ -302,7 +298,6 @@ func main() {
 			continue
 		}
 
-		// Split commands by pipe "|"
 		var commands [][]string
 		var currentCmd []string
 		for _, p := range allParts {
@@ -316,7 +311,7 @@ func main() {
 		commands = append(commands, currentCmd)
 
 		var runningCmds []*exec.Cmd
-		var wg sync.WaitGroup // To wait for builtins running in goroutines
+		var wg sync.WaitGroup
 		var prevPipeReader *os.File
 
 		for i, cmdParts := range commands {
@@ -331,7 +326,6 @@ func main() {
 
 			cmdName := args[0]
 
-			// Setup Input
 			var stdin io.Reader = os.Stdin
 			if prevPipeReader != nil {
 				stdin = prevPipeReader
@@ -346,7 +340,6 @@ func main() {
 				stdin = f
 			}
 
-			// Setup Output
 			var stdout io.Writer = os.Stdout
 			var stderr io.Writer = os.Stderr
 			var nextPipeReader, nextPipeWriter *os.File
@@ -386,9 +379,6 @@ func main() {
 				}
 			}
 
-			// -- EXECUTION --
-			
-			// Define builtins logic inline or use a map check
 			isBuiltin := false
 			builtinsList := map[string]bool{"echo": true, "exit": true, "type": true, "pwd": true, "cd": true, "history": true}
 			if builtinsList[cmdName] {
@@ -397,10 +387,8 @@ func main() {
 
 			if isBuiltin {
 				wg.Add(1)
-				// Run builtin in a goroutine to support pipelines
 				go func(name string, argv []string, out, errOut io.Writer) {
 					defer wg.Done()
-					// Ensure pipe is closed when builtin finishes
 					if nextPipeWriter != nil {
 						defer nextPipeWriter.Close()
 					}
@@ -409,9 +397,20 @@ func main() {
 					case "exit":
 						os.Exit(0)
 					case "history":
-						// Print the history list
-						for i, hCmd := range commandHistory {
-							fmt.Fprintf(out, "%5d  %s\n", i+1, hCmd)
+						start := 0
+						// Check for "history <n>"
+						if len(argv) > 1 {
+							n, err := strconv.Atoi(argv[1])
+							if err == nil {
+								start = len(commandHistory) - n
+								if start < 0 {
+									start = 0
+								}
+							}
+						}
+
+						for i := start; i < len(commandHistory); i++ {
+							fmt.Fprintf(out, "%5d  %s\n", i+1, commandHistory[i])
 						}
 					case "pwd":
 						cwd, err := os.Getwd()
@@ -455,7 +454,6 @@ func main() {
 				}(cmdName, args, stdout, stderr)
 
 			} else {
-				// External Command
 				if _, ok := findExecutable(cmdName); !ok {
 					fmt.Fprintf(stderr, "%s: command not found\n", cmdName)
 					if nextPipeWriter != nil {
@@ -475,7 +473,6 @@ func main() {
 						}
 					} else {
 						runningCmds = append(runningCmds, cmd)
-						// Close pipe in parent immediately so child gets EOF on read end
 						if nextPipeWriter != nil {
 							nextPipeWriter.Close()
 						}
@@ -489,11 +486,9 @@ func main() {
 			prevPipeReader = nextPipeReader
 		}
 
-		// Wait for external commands
 		for _, cmd := range runningCmds {
 			cmd.Wait()
 		}
-		// Wait for builtins
 		wg.Wait()
 	}
 }
