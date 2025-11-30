@@ -84,36 +84,53 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
+	// Sort candidates for consistent display and processing
 	sort.Strings(candidates)
 
-	// Logic for handling matches
+	// Case 0: No matches
 	if len(candidates) == 0 {
 		fmt.Print("\x07") // Bell
-		c.lastLine = ""   // Reset state
+		c.lastLine = ""
 		return nil, 0
 	}
 
+	// Case 1: Single match
 	if len(candidates) == 1 {
-		c.lastLine = "" // Reset state
+		c.lastLine = ""
 		match := candidates[0]
+		// Complete fully with a space
 		suffix := match[len(prefix):] + " "
 		return [][]rune{[]rune(suffix)}, 0
 	}
 
-	// Multiple matches found
+	// Case 2: Multiple matches
+	// Find Longest Common Prefix (LCP)
+	lcp := candidates[0]
+	for _, s := range candidates[1:] {
+		for !strings.HasPrefix(s, lcp) {
+			lcp = lcp[:len(lcp)-1]
+		}
+	}
+
+	// If LCP extends the current prefix, return it immediately (auto-advance)
+	if len(lcp) > len(prefix) {
+		c.lastLine = "" // Reset double-tab state as we made progress
+		// We replace the prefix with the LCP.
+		// NOTE: readline expects the text to INSERT.
+		// However, returning the suffix is cleaner with the way we calculate offset.
+		suffix := lcp[len(prefix):]
+		return [][]rune{[]rune(suffix)}, 0
+	}
+
+	// If LCP is equal to prefix (ambiguous match, can't advance)
 	if c.lastLine == lineStr {
-		// Second Tab press (Consecutive)
-		// Print candidates separated by 2 spaces
+		// Second Tab press: List candidates
 		fmt.Printf("\n%s\n", strings.Join(candidates, "  "))
-		
-		// Ask readline to redraw the prompt below our output
 		c.rl.Refresh()
-		
-		// Reset state so next Tab starts fresh logic
 		c.lastLine = ""
 	} else {
-		// First Tab press
-		fmt.Print("\x07") // Bell
+		// First Tab press: Ring bell
+		fmt.Print("\x07")
 		c.lastLine = lineStr
 	}
 
@@ -231,10 +248,8 @@ func parseArgs(line string) []string {
 }
 
 func main() {
-	// 1. Create the completer
 	completer := &ShellCompleter{}
 
-	// 2. Configure readline
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:       "$ ",
 		AutoComplete: completer,
@@ -245,7 +260,6 @@ func main() {
 	}
 	defer rl.Close()
 
-	// 3. Inject the rl instance into the completer so it can call Refresh()
 	completer.rl = rl
 
 	for {
