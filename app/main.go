@@ -23,7 +23,6 @@ func findExecutable(cmd string) (string, bool) {
 
 	for _, dir := range dirs {
 		if dir == "" {
-			// Empty entry means current directory
 			dir = "."
 		}
 
@@ -38,7 +37,6 @@ func findExecutable(cmd string) (string, bool) {
 			continue
 		}
 
-		// any execute bit set
 		if info.Mode()&0111 != 0 {
 			return fullPath, true
 		}
@@ -67,12 +65,14 @@ func main() {
 		parts := strings.Fields(line)
 		cmdName := parts[0]
 
-		// builtin exit
+		// ---------------- BUILTINS ----------------
+
+		// exit
 		if cmdName == "exit" {
 			os.Exit(0)
 		}
 
-		// builtin pwd
+		// pwd
 		if cmdName == "pwd" {
 			cwd, err := os.Getwd()
 			if err != nil {
@@ -83,13 +83,39 @@ func main() {
 			continue
 		}
 
-		// builtin echo
+		// cd (ABSOLUTE PATHS ONLY)
+		if cmdName == "cd" {
+			if len(parts) < 2 {
+				// No argument: do nothing for this stage
+				continue
+			}
+
+			target := parts[1]
+
+			// Only handle absolute paths in this stage
+			if strings.HasPrefix(target, "/") {
+				info, err := os.Stat(target)
+				if err != nil || !info.IsDir() {
+					fmt.Printf("cd: %s: No such file or directory\n", target)
+					continue
+				}
+
+				err = os.Chdir(target)
+				if err != nil {
+					fmt.Printf("cd: %s: No such file or directory\n", target)
+				}
+			}
+
+			continue
+		}
+
+		// echo
 		if cmdName == "echo" {
 			fmt.Println(strings.Join(parts[1:], " "))
 			continue
 		}
 
-		// builtin type
+		// type
 		if cmdName == "type" {
 			if len(parts) < 2 {
 				fmt.Println("type: not found")
@@ -103,15 +129,14 @@ func main() {
 				"exit": true,
 				"type": true,
 				"pwd":  true,
+				"cd":   true,
 			}
 
-			// 1. Check if builtin
 			if builtins[arg] {
 				fmt.Printf("%s is a shell builtin\n", arg)
 				continue
 			}
 
-			// 2. Search in PATH for external executable
 			if fullPath, ok := findExecutable(arg); ok {
 				fmt.Printf("%s is %s\n", arg, fullPath)
 			} else {
@@ -120,13 +145,13 @@ func main() {
 			continue
 		}
 
-		// Non-builtin: run external program
+		// ---------------- EXTERNAL COMMANDS ----------------
+
 		if _, ok := findExecutable(cmdName); !ok {
 			fmt.Printf("%s: command not found\n", cmdName)
 			continue
 		}
 
-		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
