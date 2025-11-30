@@ -83,27 +83,27 @@ func main() {
 			continue
 		}
 
-		// cd (ABSOLUTE PATHS ONLY)
+		// cd (absolute + relative paths)
 		if cmdName == "cd" {
 			if len(parts) < 2 {
-				// No argument: do nothing for this stage
+				// For this stage, cd with no args: do nothing
 				continue
 			}
 
 			target := parts[1]
 
-			// Only handle absolute paths in this stage
-			if strings.HasPrefix(target, "/") {
-				info, err := os.Stat(target)
-				if err != nil || !info.IsDir() {
-					fmt.Printf("cd: %s: No such file or directory\n", target)
-					continue
-				}
+			// For this stage, we just treat target as-is.
+			// This handles:
+			// - absolute: /usr/local/bin
+			// - relative: ., .., ./dir, dir, dir/subdir, etc.
+			info, err := os.Stat(target)
+			if err != nil || !info.IsDir() {
+				fmt.Printf("cd: %s: No such file or directory\n", target)
+				continue
+			}
 
-				err = os.Chdir(target)
-				if err != nil {
-					fmt.Printf("cd: %s: No such file or directory\n", target)
-				}
+			if err := os.Chdir(target); err != nil {
+				fmt.Printf("cd: %s: No such file or directory\n", target)
 			}
 
 			continue
@@ -152,6 +152,7 @@ func main() {
 			continue
 		}
 
+		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
