@@ -45,6 +45,54 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
+// parseArgs parses a command line into arguments, supporting single quotes.
+// - Text inside '...': taken literally (no special meaning, spaces preserved).
+// - Whitespace outside quotes: separates arguments (collapsed).
+// - Adjacent quoted segments are concatenated: 'hello''world' -> "helloworld".
+func parseArgs(line string) []string {
+	var args []string
+	var b strings.Builder
+	inSingle := false
+
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+
+		if inSingle {
+			if ch == '\'' {
+				// End of single-quoted section
+				inSingle = false
+			} else {
+				b.WriteByte(ch)
+			}
+			continue
+		}
+
+		// Not in quotes
+		if ch == '\'' {
+			// Start single-quoted section
+			inSingle = true
+			continue
+		}
+
+		// Treat space and tab as separators when not in quotes
+		if ch == ' ' || ch == '\t' {
+			if b.Len() > 0 {
+				args = append(args, b.String())
+				b.Reset()
+			}
+			continue
+		}
+
+		b.WriteByte(ch)
+	}
+
+	if b.Len() > 0 {
+		args = append(args, b.String())
+	}
+
+	return args
+}
+
 func main() {
 	reader := bufio.NewReader(os.Stdin)
 
@@ -62,7 +110,11 @@ func main() {
 			continue
 		}
 
-		parts := strings.Fields(line)
+		parts := parseArgs(line)
+		if len(parts) == 0 {
+			continue
+		}
+
 		cmdName := parts[0]
 
 		// ---------------- BUILTINS ----------------
@@ -86,11 +138,12 @@ func main() {
 		// cd (absolute, relative, and ~)
 		if cmdName == "cd" {
 			if len(parts) < 2 {
-				// No argument — do nothing for now
+				// For now, cd with no args: do nothing
 				continue
 			}
 
 			target := parts[1]
+			original := parts[1]
 
 			// Handle "~"
 			if target == "~" {
@@ -104,12 +157,12 @@ func main() {
 
 			info, err := os.Stat(target)
 			if err != nil || !info.IsDir() {
-				fmt.Printf("cd: %s: No such file or directory\n", parts[1])
+				fmt.Printf("cd: %s: No such file or directory\n", original)
 				continue
 			}
 
 			if err := os.Chdir(target); err != nil {
-				fmt.Printf("cd: %s: No such file or directory\n", parts[1])
+				fmt.Printf("cd: %s: No such file or directory\n", original)
 			}
 
 			continue
@@ -158,6 +211,7 @@ func main() {
 			continue
 		}
 
+		// Use cmdName so argv[0] is exactly what the user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
