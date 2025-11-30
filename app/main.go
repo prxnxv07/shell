@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/chzyer/readline"
 )
@@ -41,7 +42,8 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	builtins := []string{"echo", "exit", "type"}
+	// Added "history" to builtins list for autocomplete
+	builtins := []string{"echo", "exit", "type", "pwd", "cd", "history"}
 	for _, b := range builtins {
 		if strings.HasPrefix(b, prefix) {
 			addCandidate(b)
@@ -142,6 +144,7 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
+// parseArgs parses the line into arguments, handling quotes and splitting pipes
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
@@ -151,15 +154,18 @@ func parseArgs(line string) []string {
 
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
+
 		if escaped {
 			b.WriteByte(ch)
 			escaped = false
 			continue
 		}
+
 		if !inSingle && !inDouble && ch == '\\' {
 			escaped = true
 			continue
 		}
+
 		if inSingle {
 			if ch == '\'' {
 				inSingle = false
@@ -168,6 +174,7 @@ func parseArgs(line string) []string {
 			}
 			continue
 		}
+
 		if inDouble {
 			if ch == '"' {
 				inDouble = false
@@ -188,6 +195,7 @@ func parseArgs(line string) []string {
 			b.WriteByte(ch)
 			continue
 		}
+
 		if ch == '\'' {
 			inSingle = true
 			continue
@@ -196,17 +204,17 @@ func parseArgs(line string) []string {
 			inDouble = true
 			continue
 		}
-		// Handle pipe as a distinct token if it's surrounded by spaces or standalone
-		// But parseArgs logic accumulates chars. 
-		// For simplicity, we stick to standard parsing and handle splitting later 
-		// OR we treat '|' as a delimiter here. 
-		// The standard parseArgs provided handles space separation.
-		// If the user types "ls|wc" (no spaces), parseArgs might bundle them. 
-		// For this stage, we assume standard spacing or that parseArgs splits special chars.
-		// However, the stage requirement usually implies handling basic tokens.
-		// We will treat | as a separate token if it appears.
-		// NOTE: The previous `parseArgs` splits by space/tab. 
-		// We will post-process the args to split by "|".
+
+		// Handle Pipe Operator outside quotes
+		if ch == '|' {
+			if b.Len() > 0 {
+				args = append(args, b.String())
+				b.Reset()
+			}
+			args = append(args, "|")
+			continue
+		}
+
 		if ch == ' ' || ch == '\t' {
 			if b.Len() > 0 {
 				args = append(args, b.String())
@@ -214,37 +222,17 @@ func parseArgs(line string) []string {
 			}
 			continue
 		}
+
 		b.WriteByte(ch)
 	}
+
 	if b.Len() > 0 {
 		args = append(args, b.String())
 	}
-	
-	// Post-processing to separate pipes if they are attached to words
-	// e.g. "ls|wc" -> ["ls|wc"] -> ["ls", "|", "wc"]
-	// This is a simple heuristic for the stage.
-	var finalArgs []string
-	for _, arg := range args {
-		if arg == "|" {
-			finalArgs = append(finalArgs, arg)
-			continue
-		}
-		if strings.Contains(arg, "|") {
-			// This is tricky with quotes. But parseArgs handles quotes by consuming them.
-			// So if we see a pipe here, it was likely quoted, OR it was "ls|wc" without quotes.
-			// The current parseArgs consumes quotes. So "echo 'a|b'" becomes "a|b".
-			// We shouldn't split that.
-			// Ideally, the tokenizer should handle this. 
-			// Assuming the tester provides clean inputs like "cmd1 | cmd2", we are fine.
-			finalArgs = append(finalArgs, arg)
-		} else {
-			finalArgs = append(finalArgs, arg)
-		}
-	}
-	return finalArgs
+
+	return args
 }
 
-// parseRedirections extracts redirection operators from a list of arguments
 func parseRedirections(parts []string) (args []string, inFile, outFile, errFile string, appendOut, appendErr bool) {
 	for i := 0; i < len(parts); i++ {
 		token := parts[i]
@@ -280,52 +268,6 @@ func parseRedirections(parts []string) (args []string, inFile, outFile, errFile 
 	return
 }
 
-func runBuiltin(name string, args []string, stdout, stderr io.Writer) {
-	switch name {
-	case "exit":
-		os.Exit(0)
-	case "pwd":
-		cwd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintln(stderr, "pwd: error")
-		} else {
-			fmt.Fprintln(stdout, cwd)
-		}
-	case "cd":
-		if len(args) < 2 {
-			return
-		}
-		target := args[1]
-		if target == "~" {
-			home := os.Getenv("HOME")
-			if home == "" {
-				fmt.Fprintln(stderr, "cd: HOME not set")
-				return
-			}
-			target = home
-		}
-		if err := os.Chdir(target); err != nil {
-			fmt.Fprintf(stderr, "cd: %s: No such file or directory\n", target)
-		}
-	case "echo":
-		fmt.Fprintln(stdout, strings.Join(args[1:], " "))
-	case "type":
-		if len(args) < 2 {
-			fmt.Fprintln(stdout, "type: not found")
-			return
-		}
-		arg := args[1]
-		builtins := map[string]bool{"echo": true, "exit": true, "type": true, "pwd": true, "cd": true}
-		if builtins[arg] {
-			fmt.Fprintf(stdout, "%s is a shell builtin\n", arg)
-		} else if path, ok := findExecutable(arg); ok {
-			fmt.Fprintf(stdout, "%s is %s\n", arg, path)
-		} else {
-			fmt.Fprintf(stdout, "%s: not found\n", arg)
-		}
-	}
-}
-
 func main() {
 	completer := &ShellCompleter{}
 	rl, err := readline.NewEx(&readline.Config{
@@ -339,6 +281,9 @@ func main() {
 	defer rl.Close()
 	completer.rl = rl
 
+	// Store history of commands
+	var commandHistory []string
+
 	for {
 		line, err := rl.Readline()
 		if err != nil {
@@ -349,13 +294,15 @@ func main() {
 			continue
 		}
 
-		// 1. Parse all tokens
+		// Add to history
+		commandHistory = append(commandHistory, line)
+
 		allParts := parseArgs(line)
 		if len(allParts) == 0 {
 			continue
 		}
 
-		// 2. Split commands by pipe "|"
+		// Split commands by pipe "|"
 		var commands [][]string
 		var currentCmd []string
 		for _, p := range allParts {
@@ -368,8 +315,8 @@ func main() {
 		}
 		commands = append(commands, currentCmd)
 
-		// 3. Execute Pipeline
 		var runningCmds []*exec.Cmd
+		var wg sync.WaitGroup // To wait for builtins running in goroutines
 		var prevPipeReader *os.File
 
 		for i, cmdParts := range commands {
@@ -377,44 +324,38 @@ func main() {
 				continue
 			}
 
-			// Extract redirections for this specific command in the pipeline
 			args, inFile, outFile, errFile, appendOut, appendErr := parseRedirections(cmdParts)
 			if len(args) == 0 && (inFile == "" && outFile == "") {
-				// empty command segment?
 				continue
 			}
 
 			cmdName := args[0]
-			
-			// Setup Input Stream
+
+			// Setup Input
 			var stdin io.Reader = os.Stdin
-			// If there is a pipe from previous command, use it
 			if prevPipeReader != nil {
 				stdin = prevPipeReader
 			}
-			// Explicit file input overrides pipe (standard shell behavior)
 			if inFile != "" {
 				f, err := os.Open(inFile)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "cannot open %s\n", inFile)
-					prevPipeReader = nil 
-					continue // fail this command
+					prevPipeReader = nil
+					continue
 				}
 				stdin = f
 			}
 
-			// Setup Output Streams
+			// Setup Output
 			var stdout io.Writer = os.Stdout
 			var stderr io.Writer = os.Stderr
 			var nextPipeReader, nextPipeWriter *os.File
 
-			// If not the last command, create a pipe
 			if i < len(commands)-1 {
 				nextPipeReader, nextPipeWriter, _ = os.Pipe()
 				stdout = nextPipeWriter
 			}
 
-			// Explicit file output overrides pipe
 			if outFile != "" {
 				flag := os.O_CREATE | os.O_WRONLY
 				if appendOut {
@@ -445,20 +386,78 @@ func main() {
 				}
 			}
 
-			// Execution
-			builtins := map[string]bool{"echo": true, "exit": true, "type": true, "pwd": true, "cd": true}
-			if builtins[cmdName] {
-				runBuiltin(cmdName, args, stdout, stderr)
-				
-				// Close the write-end of the pipe so next command gets EOF
-				if nextPipeWriter != nil {
-					nextPipeWriter.Close()
-				}
+			// -- EXECUTION --
+			
+			// Define builtins logic inline or use a map check
+			isBuiltin := false
+			builtinsList := map[string]bool{"echo": true, "exit": true, "type": true, "pwd": true, "cd": true, "history": true}
+			if builtinsList[cmdName] {
+				isBuiltin = true
+			}
+
+			if isBuiltin {
+				wg.Add(1)
+				// Run builtin in a goroutine to support pipelines
+				go func(name string, argv []string, out, errOut io.Writer) {
+					defer wg.Done()
+					// Ensure pipe is closed when builtin finishes
+					if nextPipeWriter != nil {
+						defer nextPipeWriter.Close()
+					}
+
+					switch name {
+					case "exit":
+						os.Exit(0)
+					case "history":
+						// Print the history list
+						for i, hCmd := range commandHistory {
+							fmt.Fprintf(out, "%5d  %s\n", i+1, hCmd)
+						}
+					case "pwd":
+						cwd, err := os.Getwd()
+						if err != nil {
+							fmt.Fprintln(errOut, "pwd: error")
+						} else {
+							fmt.Fprintln(out, cwd)
+						}
+					case "cd":
+						if len(argv) < 2 {
+							return
+						}
+						target := argv[1]
+						if target == "~" {
+							home := os.Getenv("HOME")
+							if home == "" {
+								fmt.Fprintln(errOut, "cd: HOME not set")
+								return
+							}
+							target = home
+						}
+						if err := os.Chdir(target); err != nil {
+							fmt.Fprintf(errOut, "cd: %s: No such file or directory\n", target)
+						}
+					case "echo":
+						fmt.Fprintln(out, strings.Join(argv[1:], " "))
+					case "type":
+						if len(argv) < 2 {
+							fmt.Fprintln(out, "type: not found")
+							return
+						}
+						arg := argv[1]
+						if builtinsList[arg] {
+							fmt.Fprintf(out, "%s is a shell builtin\n", arg)
+						} else if path, ok := findExecutable(arg); ok {
+							fmt.Fprintf(out, "%s is %s\n", arg, path)
+						} else {
+							fmt.Fprintf(out, "%s: not found\n", arg)
+						}
+					}
+				}(cmdName, args, stdout, stderr)
+
 			} else {
 				// External Command
 				if _, ok := findExecutable(cmdName); !ok {
-					fmt.Fprintf(os.Stderr, "%s: command not found\n", cmdName)
-					// If command not found, we still need to close pipes to prevent hangs
+					fmt.Fprintf(stderr, "%s: command not found\n", cmdName)
 					if nextPipeWriter != nil {
 						nextPipeWriter.Close()
 					}
@@ -467,33 +466,34 @@ func main() {
 					cmd.Stdin = stdin
 					cmd.Stdout = stdout
 					cmd.Stderr = stderr
-					
+
 					err := cmd.Start()
 					if err != nil {
-						fmt.Fprintf(os.Stderr, "%s: failed to start: %v\n", cmdName, err)
+						fmt.Fprintf(stderr, "%s: failed to start: %v\n", cmdName, err)
+						if nextPipeWriter != nil {
+							nextPipeWriter.Close()
+						}
 					} else {
 						runningCmds = append(runningCmds, cmd)
-					}
-
-					// CRITICAL: Close write-end of pipe in parent immediately after Start
-					if nextPipeWriter != nil {
-						nextPipeWriter.Close()
+						// Close pipe in parent immediately so child gets EOF on read end
+						if nextPipeWriter != nil {
+							nextPipeWriter.Close()
+						}
 					}
 				}
 			}
 
-			// Clean up read-end of previous pipe (we are done reading from it)
 			if prevPipeReader != nil {
 				prevPipeReader.Close()
 			}
-
-			// Prepare for next iteration
 			prevPipeReader = nextPipeReader
 		}
 
-		// Wait for all started external commands
+		// Wait for external commands
 		for _, cmd := range runningCmds {
 			cmd.Wait()
 		}
+		// Wait for builtins
+		wg.Wait()
 	}
 }
