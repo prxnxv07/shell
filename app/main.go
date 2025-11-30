@@ -45,23 +45,36 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
-// parseArgs parses a command line into arguments, supporting single and double quotes.
-// - Text inside '...': taken literally, spaces preserved.
-// - Text inside "...": taken literally, spaces preserved (no special $ or \ handling yet).
-// - Whitespace outside quotes: separates arguments (collapsed).
-// - Adjacent quoted segments are concatenated: 'hello'"world" -> "helloworld".
+// parseArgs parses a command line into arguments, supporting:
+// - single quotes
+// - double quotes
+// - backslash escaping OUTSIDE quotes
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
 	inSingle := false
 	inDouble := false
+	escaped := false
 
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
 
+		// Handle escaped character (outside quotes only)
+		if escaped {
+			b.WriteByte(ch)
+			escaped = false
+			continue
+		}
+
+		// Backslash escape ONLY when not inside quotes
+		if !inSingle && !inDouble && ch == '\\' {
+			escaped = true
+			continue
+		}
+
+		// Inside single quotes
 		if inSingle {
 			if ch == '\'' {
-				// End of single-quoted section
 				inSingle = false
 			} else {
 				b.WriteByte(ch)
@@ -69,9 +82,9 @@ func parseArgs(line string) []string {
 			continue
 		}
 
+		// Inside double quotes
 		if inDouble {
 			if ch == '"' {
-				// End of double-quoted section
 				inDouble = false
 			} else {
 				b.WriteByte(ch)
@@ -79,7 +92,7 @@ func parseArgs(line string) []string {
 			continue
 		}
 
-		// Not in any quotes
+		// Enter quotes
 		if ch == '\'' {
 			inSingle = true
 			continue
@@ -89,7 +102,7 @@ func parseArgs(line string) []string {
 			continue
 		}
 
-		// Treat space and tab as separators when not in quotes
+		// Whitespace delimiter (only outside quotes)
 		if ch == ' ' || ch == '\t' {
 			if b.Len() > 0 {
 				args = append(args, b.String())
@@ -134,12 +147,10 @@ func main() {
 
 		// ---------------- BUILTINS ----------------
 
-		// exit
 		if cmdName == "exit" {
 			os.Exit(0)
 		}
 
-		// pwd
 		if cmdName == "pwd" {
 			cwd, err := os.Getwd()
 			if err != nil {
@@ -150,17 +161,14 @@ func main() {
 			continue
 		}
 
-		// cd (absolute, relative, and ~)
 		if cmdName == "cd" {
 			if len(parts) < 2 {
-				// For now, cd with no args: do nothing (later stage may change to $HOME)
 				continue
 			}
 
 			target := parts[1]
 			original := parts[1]
 
-			// Handle "~"
 			if target == "~" {
 				home := os.Getenv("HOME")
 				if home == "" {
@@ -179,17 +187,14 @@ func main() {
 			if err := os.Chdir(target); err != nil {
 				fmt.Printf("cd: %s: No such file or directory\n", original)
 			}
-
 			continue
 		}
 
-		// echo
 		if cmdName == "echo" {
 			fmt.Println(strings.Join(parts[1:], " "))
 			continue
 		}
 
-		// type
 		if cmdName == "type" {
 			if len(parts) < 2 {
 				fmt.Println("type: not found")
@@ -226,7 +231,6 @@ func main() {
 			continue
 		}
 
-		// Use cmdName so argv[0] is exactly what user typed
 		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
