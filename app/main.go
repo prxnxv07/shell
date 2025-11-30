@@ -281,6 +281,7 @@ func main() {
 	completer.rl = rl
 
 	var commandHistory []string
+	var historyWrittenIdx int = 0 // Tracks how many commands have been written to file
 
 	for {
 		line, err := rl.Readline()
@@ -414,7 +415,7 @@ func main() {
 								f.Close()
 							}
 						} else if len(argv) >= 3 && argv[1] == "-w" {
-							// NEW: Handle history -w <path>
+							// Write all commands to file (overwriting)
 							filePath := argv[2]
 							f, err := os.Create(filePath)
 							if err != nil {
@@ -424,6 +425,23 @@ func main() {
 									fmt.Fprintln(f, cmd)
 								}
 								f.Close()
+								// Update index so future -a calls don't duplicate
+								historyWrittenIdx = len(commandHistory)
+							}
+						} else if len(argv) >= 3 && argv[1] == "-a" {
+							// Append new commands to file
+							filePath := argv[2]
+							f, err := os.OpenFile(filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+							if err != nil {
+								fmt.Fprintf(errOut, "history: %s: cannot open history file\n", filePath)
+							} else {
+								// Write only commands that haven't been written yet
+								for i := historyWrittenIdx; i < len(commandHistory); i++ {
+									fmt.Fprintln(f, commandHistory[i])
+								}
+								f.Close()
+								// Update the index
+								historyWrittenIdx = len(commandHistory)
 							}
 						} else {
 							start := 0
