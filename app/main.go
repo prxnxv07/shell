@@ -112,14 +112,13 @@ func main() {
 		}
 
 		// Non-builtin: run external program
-		fullPath, ok := findExecutable(cmdName)
-		if !ok {
+		if _, ok := findExecutable(cmdName); !ok {
 			fmt.Printf("%s: command not found\n", cmdName)
 			continue
 		}
 
 		// Execute external program with arguments
-		cmd := exec.Command(fullPath, parts[1:]...)
+		cmd := exec.Command(cmdName, parts[1:]...)
 		cmd.Stdin = os.Stdin
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
