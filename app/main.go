@@ -31,7 +31,7 @@ func main() {
 		parts := strings.Fields(line)
 
 		// builtin exit
-		if line == "exit 0" {
+		if parts[0] == "exit" {
 			os.Exit(0)
 		}
 
