@@ -1,13 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv" // Added for history <n> parsing
+	"strconv"
 	"strings"
 	"sync"
 
@@ -397,20 +398,35 @@ func main() {
 					case "exit":
 						os.Exit(0)
 					case "history":
-						start := 0
-						// Check for "history <n>"
-						if len(argv) > 1 {
-							n, err := strconv.Atoi(argv[1])
-							if err == nil {
-								start = len(commandHistory) - n
-								if start < 0 {
-									start = 0
+						if len(argv) >= 3 && argv[1] == "-r" {
+							filePath := argv[2]
+							f, err := os.Open(filePath)
+							if err != nil {
+								fmt.Fprintf(errOut, "history: %s: cannot open history file\n", filePath)
+							} else {
+								scanner := bufio.NewScanner(f)
+								for scanner.Scan() {
+									txt := scanner.Text()
+									if txt != "" {
+										commandHistory = append(commandHistory, txt)
+									}
+								}
+								f.Close()
+							}
+						} else {
+							start := 0
+							if len(argv) > 1 {
+								n, err := strconv.Atoi(argv[1])
+								if err == nil {
+									start = len(commandHistory) - n
+									if start < 0 {
+										start = 0
+									}
 								}
 							}
-						}
-
-						for i := start; i < len(commandHistory); i++ {
-							fmt.Fprintf(out, "%5d  %s\n", i+1, commandHistory[i])
+							for i := start; i < len(commandHistory); i++ {
+								fmt.Fprintf(out, "%5d  %s\n", i+1, commandHistory[i])
+							}
 						}
 					case "pwd":
 						cwd, err := os.Getwd()
