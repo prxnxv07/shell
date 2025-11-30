@@ -142,19 +142,88 @@ func parseArgs(line string) []string {
 	return args
 }
 
+// autocompleteBuiltins takes the current line buffer and, if the last word
+// is a prefix of exactly one builtin ("echo" or "exit"), completes it and
+// adds a trailing space. Otherwise returns line unchanged.
+func autocompleteBuiltins(lineSoFar string) string {
+	// Find last "word" (after last space or tab)
+	lastIdx := strings.LastIndexAny(lineSoFar, " \t")
+	prefix := lineSoFar
+	word := lineSoFar
+	if lastIdx != -1 {
+		prefix = lineSoFar[:lastIdx+1]
+		word = lineSoFar[lastIdx+1:]
+	}
+
+	if word == "" {
+		return lineSoFar
+	}
+
+	builtins := []string{"echo", "exit"}
+	matches := []string{}
+	for _, b := range builtins {
+		if strings.HasPrefix(b, word) {
+			matches = append(matches, b)
+		}
+	}
+
+	if len(matches) != 1 {
+		return lineSoFar
+	}
+
+	completed := matches[0]
+	// Add a space after the completed command
+	return prefix + completed + " "
+}
+
+// readLine reads a line from stdin, handling TAB for builtin autocompletion.
+func readLine(reader *bufio.Reader) (string, error) {
+	var buf []rune
+
+	for {
+		r, _, err := reader.ReadRune()
+		if err != nil {
+			return "", err
+		}
+
+		if r == '\n' {
+			// Echo newline and return the line
+			fmt.Fprint(os.Stdout, "\n")
+			return string(buf), nil
+		}
+
+		if r == '\t' {
+			// Attempt autocomplete on the current buffer
+			lineSoFar := string(buf)
+			newLine := autocompleteBuiltins(lineSoFar)
+			if newLine != lineSoFar {
+				// Print only the extra completed part
+				extra := newLine[len(lineSoFar):]
+				fmt.Fprint(os.Stdout, extra)
+				buf = []rune(newLine)
+			}
+			continue
+		}
+
+		// Normal character: echo it and add to buffer
+		fmt.Fprint(os.Stdout, string(r))
+		buf = append(buf, r)
+	}
+}
+
 func main() {
 	reader := bufio.NewReader(os.Stdin)
 
 	for {
 		fmt.Fprint(os.Stdout, "$ ")
 
-		command, err := reader.ReadString('\n')
+		line, err := readLine(reader)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error reading input:", err)
 			os.Exit(1)
 		}
 
-		line := strings.TrimSpace(command)
+		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
@@ -221,7 +290,6 @@ func main() {
 			if redirectOutAppend {
 				f, ferr = os.OpenFile(redirectOutFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 			} else {
-				ferr = nil
 				f, ferr = os.Create(redirectOutFile) // truncates
 			}
 			if ferr != nil {
