@@ -10,53 +10,47 @@ import (
 	"github.com/chzyer/readline"
 )
 
-// Simple autocomplete implementation
+// ShellCompleter implements the readline.AutoCompleter interface
 type ShellCompleter struct{}
 
+// Do is called by readline when the user presses Tab
 func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int) {
-	// convert rune to string for easier processing
-	lineStr := string(line)
-	
-	// We only want to autocomplete the last word
-	// Find the start of the word being typed
 	var startIdx int
-	// Search backwards from cursor for a space
+	// Find the start of the current word by scanning backwards for a space
 	for i := pos - 1; i >= 0; i-- {
 		if line[i] == ' ' {
 			startIdx = i + 1
 			break
 		}
 	}
-	
-	word := lineStr[startIdx:pos]
 
-	if word == "" {
-		return nil, 0
-	}
+	// Extract the prefix the user has typed so far (e.g., "ech")
+	prefix := string(line[startIdx:pos])
 
-	// Commands to complete
 	builtins := []string{"echo", "exit", "type"}
 	var candidates []string
 
 	for _, b := range builtins {
-		if strings.HasPrefix(b, word) {
+		if strings.HasPrefix(b, prefix) {
 			candidates = append(candidates, b)
 		}
 	}
 
-	// If we have a single match, we return it with a space appended
+	// Only autocomplete if there is exactly one match
 	if len(candidates) == 1 {
-		// chzyer/readline expects the string to insert, and the length of the
-		// original word to replace.
-		// We add a space to the end for convenience.
-		completion := candidates[0] + " "
-		return [][]rune{[]rune(completion)}, len(word)
+		match := candidates[0]
+		// Calculate the suffix (the part that needs to be added)
+		// e.g. match="echo", prefix="ech" -> suffix="o"
+		suffix := match[len(prefix):] + " "
+		
+		// Return the suffix as the candidate.
+		// Return 0 as the length, telling readline to 'replace 0 characters' (i.e., append).
+		return [][]rune{[]rune(suffix)}, 0
 	}
 
 	return nil, 0
 }
 
-// findExecutable searches for cmd in PATH
 func findExecutable(cmd string) (string, bool) {
 	pathEnv := os.Getenv("PATH")
 	if pathEnv == "" {
@@ -89,7 +83,6 @@ func findExecutable(cmd string) (string, bool) {
 	return "", false
 }
 
-// parseArgs parses a command line into arguments
 func parseArgs(line string) []string {
 	var args []string
 	var b strings.Builder
@@ -169,11 +162,10 @@ func parseArgs(line string) []string {
 }
 
 func main() {
-	// Configure readline
+	// Initialize readline with our custom completer
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:       "$ ",
 		AutoComplete: &ShellCompleter{},
-		// Disable bell/sound to keep output clean
 		VimMode:      false,
 	})
 	if err != nil {
@@ -182,9 +174,10 @@ func main() {
 	defer rl.Close()
 
 	for {
-		// Readline handles printing the prompt "$ " and the Tab logic
+		// Readline handles the prompt display and the TAB logic
 		line, err := rl.Readline()
-		if err != nil { // handles Ctrl+D (EOF) and Ctrl+C
+		if err != nil {
+			// Handle EOF (Ctrl+D) or errors
 			break
 		}
 
@@ -198,7 +191,7 @@ func main() {
 			continue
 		}
 
-		// --------- Redirection Parsing (Preserved from your code) ---------
+		// --------- Redirection Handling ---------
 		redirectOutFile := ""
 		redirectOutAppend := false
 		redirectErrFile := ""
