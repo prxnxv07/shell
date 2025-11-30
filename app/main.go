@@ -24,38 +24,95 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		}
 	}
 
-	// Extract the prefix the user has typed so far (e.g., "ech" or "xyz")
+	// Extract the prefix the user has typed so far
 	prefix := string(line[startIdx:pos])
-	
-	// If the user hasn't typed anything yet, strictly speaking, we usually don't
-	// autocomplete builtins in this simplified shell, or we might show all.
-	// For this specific stage, we focus on the prefix check.
+
+	// If empty, standard shells might list all commands, but for this simplified
+	// shell we can return early or treat it as "match everything".
+	// The tests typically provide a prefix.
 	if prefix == "" {
 		return nil, 0
 	}
 
-	builtins := []string{"echo", "exit", "type"}
-	var candidates []string
+	candidates := []string{}
+	seen := make(map[string]bool)
 
-	for _, b := range builtins {
-		if strings.HasPrefix(b, prefix) {
-			candidates = append(candidates, b)
+	// Helper to add candidates while avoiding duplicates
+	addCandidate := func(name string) {
+		if !seen[name] {
+			candidates = append(candidates, name)
+			seen[name] = true
 		}
 	}
 
-	// Case 1: Exactly one match -> Autocomplete
+	// 1. Check Builtins
+	builtins := []string{"echo", "exit", "type"}
+	for _, b := range builtins {
+		if strings.HasPrefix(b, prefix) {
+			addCandidate(b)
+		}
+	}
+
+	// 2. Check External Commands in PATH
+	pathEnv := os.Getenv("PATH")
+	if pathEnv != "" {
+		// Split PATH based on OS-specific separator
+		dirs := filepath.SplitList(pathEnv)
+		for _, dir := range dirs {
+			// Skip empty or invalid directories
+			if dir == "" {
+				continue
+			}
+
+			// Read directory entries
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				continue // graceful handling of bad PATH entries
+			}
+
+			for _, entry := range entries {
+				// We only care about files (or symlinks to files)
+				if entry.IsDir() {
+					continue
+				}
+
+				name := entry.Name()
+				// Check if filename matches prefix
+				if strings.HasPrefix(name, prefix) {
+					// Check if executable
+					info, err := entry.Info()
+					if err != nil {
+						continue
+					}
+					
+					// Check executable bit (0111) matches any user/group/other
+					if info.Mode()&0111 != 0 {
+						addCandidate(name)
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Handle Matches
+	if len(candidates) == 0 {
+		// No matches: ring bell
+		fmt.Print("\x07")
+		return nil, 0
+	}
+
 	if len(candidates) == 1 {
+		// Single match: complete it
 		match := candidates[0]
 		suffix := match[len(prefix):] + " "
 		return [][]rune{[]rune(suffix)}, 0
 	}
 
-	// Case 2: No matches -> Ring the bell
-	if len(candidates) == 0 {
-		fmt.Print("\x07") // \x07 is the ASCII Bell character
-	}
-
-	// Case 3: Multiple matches (or zero matches) -> Do nothing to the line
+	// Multiple matches: in this simplified shell, we do nothing (return nil).
+	// Standard shells might beep or show the list of candidates.
+	// We'll optionally ring the bell to indicate ambiguity if desired, 
+	// but strictly returning nil preserves input which is the safe default.
+	fmt.Print("\x07")
 	return nil, 0
 }
 
@@ -65,7 +122,7 @@ func findExecutable(cmd string) (string, bool) {
 		return "", false
 	}
 
-	dirs := strings.Split(pathEnv, string(os.PathListSeparator))
+	dirs := filepath.SplitList(pathEnv)
 
 	for _, dir := range dirs {
 		if dir == "" {
@@ -170,7 +227,6 @@ func parseArgs(line string) []string {
 }
 
 func main() {
-	// Initialize readline with our custom completer
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:       "$ ",
 		AutoComplete: &ShellCompleter{},
